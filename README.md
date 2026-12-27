@@ -18,6 +18,5 @@ All endpoints, credentials, and cryptographic keys are stored strictly in encryp
 - `CYBOZU_OPLUS_FOLDER_ID`
 - `OPLUS_DASHBOARD_ID`
 - `OPLUS_BRANCHES_JSON`
-- `KOT_API_TOKEN`
 - `KOT_LOGIN_ID`
 - `KOT_PASSWORD`

@@ -240,32 +240,30 @@ def fetch_kot_punches_hybrid(
     mask_pii: bool,
 ) -> tuple[str, dict[str, list[str]], dict[str, list[str]]]:
     """
-    ハイブリッド取得:
-      - 通常時間帯かつ KOT_API_TOKEN あり -> 公式 WebAPI
-      - 利用禁止時間帯または WebAPI 失敗時 -> KOT 管理画面へ自動フォールバック
+    KING OF TIME 出勤打刻取得:
+      - デフォルトは KOT 管理画面方式（IP制限なし・8:30-10:00/17:30-18:30の禁止時間帯なし・24時間対応）
+      - 固定IP環境で公式 WebAPI を併用したい場合のみ KOT_USE_WEBAPI=1 で有効化可能
     戻り値: (mode_used, by_code, by_name)
     """
+    use_webapi = os.environ.get("KOT_USE_WEBAPI", "").strip().lower() in ("1", "true", "yes")
     api_token = os.environ.get("KOT_API_TOKEN", "").strip()
     kot_login_id = os.environ.get("KOT_LOGIN_ID", "").strip()
     kot_password = os.environ.get("KOT_PASSWORD", "").strip()
     sec_raw = os.environ.get("KOT_SECTION_IDS", "").strip()
     section_ids = [x.strip() for x in sec_raw.split(",") if x.strip()] if sec_raw else None
 
-    prohibited = is_kot_webapi_prohibited_window(now_jst)
-    if api_token and not prohibited:
+    if use_webapi and api_token and not is_kot_webapi_prohibited_window(now_jst):
         try:
             by_code, by_name = fetch_kot_punches_webapi(api_token, target_date)
             return ("webapi", by_code, by_name)
         except Exception as exc:
-            print(f"[INFO] KOT WebAPI取得スキップ ({type(exc).__name__}) -> 管理画面フォールバックへ切替")
-    elif prohibited:
-        print("[INFO] KOT WebAPI利用禁止時間帯（08:30-10:00 / 17:30-18:30）-> 管理画面フォールバックを使用")
+            print(f"[INFO] KOT WebAPI取得スキップ ({type(exc).__name__}) -> 管理画面へ切替")
 
     if not kot_login_id or not kot_password:
-        raise RuntimeError("KOTフォールバック用の KOT_LOGIN_ID / KOT_PASSWORD が未設定です。")
+        raise RuntimeError("KOT管理画面用の KOT_LOGIN_ID / KOT_PASSWORD が未設定です。")
 
     by_code, by_name = fetch_kot_punches_admin(kot_login_id, kot_password, target_date, section_ids)
-    return ("admin_fallback", by_code, by_name)
+    return ("admin", by_code, by_name)
 
 
 def load_state(state_path: Path) -> dict[str, str]:

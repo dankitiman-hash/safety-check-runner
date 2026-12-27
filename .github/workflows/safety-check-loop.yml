@@ -76,7 +76,7 @@ jobs:
             echo "Oplus sync skipped at minute :$MIN (runs every 15 min)."
           fi
 
-      - name: Check KOT clock-in at shift start (Hybrid WebAPI + Admin fallback)
+      - name: Check KOT clock-in at shift start (24/7 Admin portal mode)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.check_kot == 'true' || github.event_name == 'schedule' }}
         env:
           GAS_API_URL: ${{ secrets.GAS_API_URL }}
@@ -89,7 +89,6 @@ jobs:
           CYBOZU_OPLUS_FOLDER_ID: ${{ secrets.CYBOZU_OPLUS_FOLDER_ID }}
           OPLUS_DASHBOARD_ID: ${{ secrets.OPLUS_DASHBOARD_ID }}
           OPLUS_BRANCHES_JSON: ${{ secrets.OPLUS_BRANCHES_JSON }}
-          KOT_API_TOKEN: ${{ secrets.KOT_API_TOKEN }}
           KOT_LOGIN_ID: ${{ secrets.KOT_LOGIN_ID }}
           KOT_PASSWORD: ${{ secrets.KOT_PASSWORD }}
           KOT_NOSHOW_GRACE_MINUTES: '0'
