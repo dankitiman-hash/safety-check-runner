@@ -1,0 +1,79 @@
+name: Safety Check Loop (Oplus Shift Sync & Web Push)
+
+on:
+  schedule:
+    # 5分おきに24時間自動実行（Web Push定期確認・10分後再通知・緊急通報・SOS・災害一斉確認 + Oplusシフト同期）
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry-run mode (true = do not write/send)'
+        required: false
+        default: 'false'
+      sync_oplus:
+        description: 'Run Oplus shift sync'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: safety-check-loop
+  cancel-in-progress: false
+
+jobs:
+  run-loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'requirements.txt'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Sync Oplus active shifts to spreadsheet (every 15 min or manual)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_oplus == 'true' || github.event_name == 'schedule' }}
+        env:
+          GAS_API_URL: ${{ secrets.GAS_API_URL }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+          CYBOZU_BASE_URL: ${{ secrets.CYBOZU_BASE_URL }}
+          CYBOZU_USERNAME: ${{ secrets.CYBOZU_USERNAME }}
+          CYBOZU_PASSWORD: ${{ secrets.CYBOZU_PASSWORD }}
+          CYBOZU_OPLUS_FOLDER_ID: ${{ secrets.CYBOZU_OPLUS_FOLDER_ID }}
+          OPLUS_DASHBOARD_ID: ${{ secrets.OPLUS_DASHBOARD_ID }}
+          OPLUS_BRANCHES_JSON: ${{ secrets.OPLUS_BRANCHES_JSON }}
+          MASK_PII_LOGS: '1'
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          MIN=$(date -u +%M)
+          # schedule時は毎時 00/15/30/45分（±2分）に同期、手動実行時は毎回同期
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ $((10#$MIN % 15)) -lt 5 ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              python3 scripts/sync_oplus_to_sheet.py --dry-run
+            else
+              python3 scripts/sync_oplus_to_sheet.py
+            fi
+          else
+            echo "Oplus sync skipped at minute :$MIN (runs every 15 min)."
+          fi
+
+      - name: Run Web Push escalation, SOS & disaster notifications
+        env:
+          GAS_API_URL: ${{ secrets.GAS_API_URL }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+          VAPID_PRIVATE_KEY_PEM: ${{ secrets.VAPID_PRIVATE_KEY_PEM }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          MASK_PII_LOGS: '1'
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 scripts/run_escalation_push.py --dry-run
+          else
+            python3 scripts/run_escalation_push.py
+          fi
