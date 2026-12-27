@@ -1,8 +1,8 @@
-name: Safety Check Loop (Oplus Shift Sync & Web Push)
+name: Safety Check Loop (Oplus Shift Sync, KOT Clock-In & Web Push)
 
 on:
   schedule:
-    # 5分おきに24時間自動実行（Web Push定期確認・10分後再通知・緊急通報・SOS・災害一斉確認 + Oplusシフト同期）
+    # 5分おきに24時間自動実行（Web Push定期確認・10分後再通知・緊急通報・SOS・災害一斉確認 + KOT未出勤チェック + 15分おきOplusシフト同期）
     - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
@@ -12,6 +12,10 @@ on:
         default: 'false'
       sync_oplus:
         description: 'Run Oplus shift sync'
+        required: false
+        default: 'true'
+      check_kot:
+        description: 'Run KOT clock-in no-show check'
         required: false
         default: 'true'
 
@@ -36,6 +40,15 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements.txt
+
+      - name: Restore KOT no-show dedup state
+        id: restore-kot-state
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/kot_noshow_state.json
+          key: kot-noshow-${{ github.run_id }}
+          restore-keys: |
+            kot-noshow-
 
       - name: Sync Oplus active shifts to spreadsheet (every 15 min or manual)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_oplus == 'true' || github.event_name == 'schedule' }}
@@ -62,6 +75,55 @@ jobs:
           else
             echo "Oplus sync skipped at minute :$MIN (runs every 15 min)."
           fi
+
+      - name: Check KOT clock-in at shift start (Hybrid WebAPI + Admin fallback)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.check_kot == 'true' || github.event_name == 'schedule' }}
+        env:
+          GAS_API_URL: ${{ secrets.GAS_API_URL }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+          VAPID_PRIVATE_KEY_PEM: ${{ secrets.VAPID_PRIVATE_KEY_PEM }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          CYBOZU_BASE_URL: ${{ secrets.CYBOZU_BASE_URL }}
+          CYBOZU_USERNAME: ${{ secrets.CYBOZU_USERNAME }}
+          CYBOZU_PASSWORD: ${{ secrets.CYBOZU_PASSWORD }}
+          CYBOZU_OPLUS_FOLDER_ID: ${{ secrets.CYBOZU_OPLUS_FOLDER_ID }}
+          OPLUS_DASHBOARD_ID: ${{ secrets.OPLUS_DASHBOARD_ID }}
+          OPLUS_BRANCHES_JSON: ${{ secrets.OPLUS_BRANCHES_JSON }}
+          KOT_API_TOKEN: ${{ secrets.KOT_API_TOKEN }}
+          KOT_LOGIN_ID: ${{ secrets.KOT_LOGIN_ID }}
+          KOT_PASSWORD: ${{ secrets.KOT_PASSWORD }}
+          KOT_NOSHOW_GRACE_MINUTES: '0'
+          KOT_NOSHOW_WINDOW_MINUTES: '60'
+          KOT_NOSHOW_STATE_FILE: '.cache/kot_noshow_state.json'
+          MASK_PII_LOGS: '1'
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          BEFORE_HASH=""
+          if [ -f ".cache/kot_noshow_state.json" ]; then
+            BEFORE_HASH=$(sha256sum .cache/kot_noshow_state.json | awk '{print $1}')
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 scripts/check_kot_clockin.py --dry-run
+          else
+            python3 scripts/check_kot_clockin.py
+          fi
+          AFTER_HASH=""
+          if [ -f ".cache/kot_noshow_state.json" ]; then
+            AFTER_HASH=$(sha256sum .cache/kot_noshow_state.json | awk '{print $1}')
+          fi
+          if [ -n "$AFTER_HASH" ] && [ "$BEFORE_HASH" != "$AFTER_HASH" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+        id: kot-check
+
+      - name: Save KOT no-show dedup state
+        if: ${{ steps.kot-check.outputs.changed == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/kot_noshow_state.json
+          key: kot-noshow-${{ github.run_id }}
 
       - name: Run Web Push escalation, SOS & disaster notifications
         env:

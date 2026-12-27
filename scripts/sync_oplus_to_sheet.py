@@ -163,6 +163,20 @@ def fetch_branch_slots(
     return data.get("slots") or []
 
 
+def _parse_oplus_jst(ts_str: str) -> datetime:
+    """
+    Oplus の slot['from'] / slot['to'] は末尾に 'Z' が付くが、
+    実データは JST 現地時刻そのもの（例: '2026-12-27T09:00:00Z' = JST 09:00）。
+    """
+    s = str(ts_str).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+09:00"
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=JST)
+    return dt.astimezone(JST)
+
+
 def extract_active_shift_window(slot: dict, now_jst: datetime) -> tuple[str, str] | None:
     """
     Oplus の slot（type == 0, isFake != True）が現在時刻（JST）に該当する場合、
@@ -176,8 +190,8 @@ def extract_active_shift_window(slot: dict, now_jst: datetime) -> tuple[str, str
     if not from_str or not to_str:
         return None
 
-    start_dt = datetime.fromisoformat(from_str.replace("Z", "+00:00")).astimezone(JST)
-    end_dt = datetime.fromisoformat(to_str.replace("Z", "+00:00")).astimezone(JST)
+    start_dt = _parse_oplus_jst(from_str)
+    end_dt = _parse_oplus_jst(to_str)
     if end_dt <= start_dt:
         end_dt += timedelta(days=1)
 
