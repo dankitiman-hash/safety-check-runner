@@ -50,7 +50,7 @@ jobs:
           restore-keys: |
             kot-noshow-
 
-      - name: Sync Oplus active shifts to spreadsheet (every 15 min or manual)
+      - name: Sync Oplus active shifts to spreadsheet (every run)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_oplus == 'true' || github.event_name == 'schedule' }}
         env:
           GAS_API_URL: ${{ secrets.GAS_API_URL }}
@@ -64,16 +64,10 @@ jobs:
           MASK_PII_LOGS: '1'
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
-          MIN=$(date -u +%M)
-          # schedule時は毎時 00/15/30/45分（±2分）に同期、手動実行時は毎回同期
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ $((10#$MIN % 15)) -lt 5 ]; then
-            if [ "$DRY_RUN" = "true" ]; then
-              python3 scripts/sync_oplus_to_sheet.py --dry-run
-            else
-              python3 scripts/sync_oplus_to_sheet.py
-            fi
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 scripts/sync_oplus_to_sheet.py --dry-run
           else
-            echo "Oplus sync skipped at minute :$MIN (runs every 15 min)."
+            python3 scripts/sync_oplus_to_sheet.py
           fi
 
       - name: Check KOT clock-in at shift start (24/7 Admin portal mode)
