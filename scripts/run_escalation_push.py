@@ -225,37 +225,51 @@ def _run_with_key(args, gas_url: str, api_token: str, key_path: str, vapid_subje
         except WebPushException as exc:
             print(f"  [NG 1回目] {label} -> {type(exc).__name__}")
 
-    # 2) Stage 2: 1回目から10分経過 → スタッフへ再通知（⚠️・ユニークタグ＋4秒後に2連発追い通知）
+    # 2) Stage 2以降: 1回目から10分経過／緊急通報後の10分ごと継続通知（⚠️・ユニークタグ＋4秒後に2連発追い通知）
     for idx, item in enumerate(remind_list, 1):
         label = f"remind#{idx}" if mask_pii else f"{item['staffId']} {item['staffName']}（{item['storeName'] or '未設定'}）"
         store_label = item["storeName"] or "店舗未設定"
+        is_cont = bool(item.get("continuous"))
+        tag_prefix = "safety-check-cont" if is_cont else "safety-check-remind"
         payload1 = {
             "kind": "reminder",
-            "title": f"⚠️【再通知】{now_hm} 応答がありません！",
-            "body": f"{item['staffName']}さん（{store_label}）\n至急【確認】を押してください。応答がない場合、担当者へ緊急通報されます。",
+            "title": (
+                f"⚠️【未確認・継続通知】{now_hm} 至急【確認】を押してください！"
+                if is_cont
+                else f"⚠️【再通知】{now_hm} 応答がありません！"
+            ),
+            "body": (
+                f"{item['staffName']}さん（{store_label}）\n応答がありません（経過約{item.get('elapsedMinutes', '')}分）。無事であれば今すぐ【確認】ボタンを押してください！"
+                if is_cont
+                else f"{item['staffName']}さん（{store_label}）\n至急【確認】を押してください。応答がない場合、担当者へ緊急通報されます。"
+            ),
             "url": f"./index.html?from=push&ts={now_ts}",
-            "tag": f"safety-check-remind-{now_ts}-1",
+            "tag": f"{tag_prefix}-{now_ts}-1",
             "sentAt": now_jst.isoformat(),
         }
         payload2 = {
             "kind": "reminder",
-            "title": f"⚠️【至急・再通知】{now_hm} 応答がないと管理者へ通報されます！",
+            "title": (
+                f"⚠️【至急・応答なし】{now_hm} 無事なら【確認】を押してください！"
+                if is_cont
+                else f"⚠️【至急・再通知】{now_hm} 応答がないと管理者へ通報されます！"
+            ),
             "body": f"{item['staffName']}さん（{store_label}）\n今すぐタップして【確認】ボタンを押してください！",
             "url": f"./index.html?from=push&ts={now_ts}",
-            "tag": f"safety-check-remind-{now_ts}-2",
+            "tag": f"{tag_prefix}-{now_ts}-2",
             "sentAt": now_jst.isoformat(),
         }
         if args.dry_run:
-            print(f"  [DRY-RUN 再通知(2連発)] {label}")
+            print(f"  [DRY-RUN {'継続通知' if is_cont else '再通知'}(2連発)] {label}")
             sent_remind.append(item["staffId"])
             continue
         try:
             send_push(item["subscription"], payload1, str(key_path), vapid_subject)
-            print(f"  [OK 再通知-1発目] {label}")
+            print(f"  [OK {'継続通知' if is_cont else '再通知'}-1発目] {label}")
             sent_remind.append(item["staffId"])
-            burst_queue.append((f"再通知-2発目:{label}", item["subscription"], payload2))
+            burst_queue.append((f"{'継続通知' if is_cont else '再通知'}-2発目:{label}", item["subscription"], payload2))
         except WebPushException as exc:
-            print(f"  [NG 再通知] {label} -> {type(exc).__name__}")
+            print(f"  [NG {'継続通知' if is_cont else '再通知'}] {label} -> {type(exc).__name__}")
 
     # 3) Stage 3: 再通知からさらに10分経過 → 対象担当者（テスト期間固定担当者／本番は夜間当番・昼間担当者）へ緊急通報（🚨）
     for idx, item in enumerate(emg_list, 1):
