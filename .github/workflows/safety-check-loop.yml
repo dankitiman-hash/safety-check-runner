@@ -1,9 +1,7 @@
-name: Safety Check Loop (Oplus Shift Sync, KOT Clock-In & Web Push)
+name: Safety Check Loop (Manual Backup - Primary runs on Cloud Run 5-min Trigger)
 
 on:
-  schedule:
-    # 5分おきに24時間自動実行（Web Push定期確認・10分後再通知・緊急通報・SOS・災害一斉確認 + KOT未出勤チェック + 15分おきOplusシフト同期）
-    - cron: '*/5 * * * *'
+  # 定期実行（5分ごと）は GAS 5分トリガー → Cloud Run 統合エンジンへ移設済み（重複通知防止のため cron 停止・手動実行バックアップとして保持）
   workflow_dispatch:
     inputs:
       dry_run:
